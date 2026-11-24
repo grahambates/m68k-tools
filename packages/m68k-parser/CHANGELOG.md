@@ -1,5 +1,12 @@
 # m68k-parser
 
+## 2.5.0
+
+### Minor Changes
+
+- 990d1a3: Show hover documentation for the instruction a line is encoded as, chosen by its operands: `cmp.w d0,a0` documents CMPA, `add.w #1,(a0)` ADDI and `cmp (a0)+,(a1)+` CMPM, and condition-code synonyms such as `dbra` now find their documentation. Forms with a reference page of their own are documented on their own, so `move.w d0,ccr` shows MOVE to CCR, with its condition codes and addressing modes, rather than every MOVE form; likewise MOVE from CCR, to and from SR, MOVE USP, and ANDI, ORI and EORI to CCR and SR. The general EORI documentation no longer shows the EORI to SR description and condition codes, and ORI to CCR is documented as a byte operation, as vasm requires. `m68k-parser` adds `encodedInstruction(name, modes)` for this selection.
+- 2b4a610: Evaluate `rs`, `so` and `fo` offsets on hover and in conditional assembly, following `rsreset`, `rsset`, `clrso`, `setso`, `clrfo`, `setfo` and the `__RS`, `__SO` and `__FO` counters, with the even alignment vasm applies under `-devpac` or `-align`. A constant defined in terms of one that comes later, such as `A equ B*2` above `B equ 3`, is resolved as vasm resolves it: on hover, and in conditions once the later constant is defined. `evaluateConstant` in `m68k-parser` now asks its resolver for built-in symbols such as `__RS`, which stay unknown when the resolver has no value for them.
+
 ## 2.4.1
 
 ### Patch Changes

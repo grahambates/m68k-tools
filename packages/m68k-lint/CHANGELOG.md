@@ -1,5 +1,22 @@
 # m68k-lint
 
+## 2.6.0
+
+### Minor Changes
+
+- feec51b: Add `suspicious/address-word-immediate-sign-extension`, which warns when `cmpa.w`, `adda.w` or `suba.w` (or an unsized or generic spelling of them) takes an immediate of `$8000` to `$FFFF`. The immediate is sign-extended, so `cmpa.w #$C000,a0` compares with `$FFFFC000`, and vasm's optimiser reads such a value as written: by default it assembles `suba.w #$8000,a0` as `lea -32768(a0)`, the opposite of the instruction. `move usp,An` is no longer read as MOVEA by rules that match the address-register forms.
+- c3a906b: Name the lint config `.m68klintrc.json`, like the shared `.m68krc.json`. `m68k-lint --init`, the interactive review and the language server's **Ignore this file** quick fix now create `.m68klintrc.json` when a project has no config, and update an existing one under either name. `m68k-lint.json` is still read; where a directory has both, `.m68klintrc.json` is used, and the CLI and language server warn that the other is ignored. `configFileNames` in `m68k-lint/project-config` lists `.m68klintrc.json` first, and `shadowedConfigFiles` names the files a config hides.
+- c23a0b4: `correctness/amiga-custom-register-access` also checks the ECS and AGA registers whose direction is documented: reading one that can only be written, such as BPLCON3, BPLCON4, FMODE, BEAMCON0, DIWHIGH, the programmable sync registers or the UHRES registers, and writing DENISEID or HHPOSR, which can only be read. `correctness/amiga-dma-outside-chip-ram` also checks AGA's bitplane 7 and 8 pointers.
+- a86c637: Processor names are read the same way everywhere: Motorola's part names, `mc68000`, `mc68020`, `mc68881` and so on (and `cpu32`), are the ones the settings, schemas and documentation use, and the number alone, `68020`, is accepted too, in any case. This covers `processors` in `.m68krc.json` and the lint config, the `m68k.processors` and `m68kLint.defaults.processors` editor settings, and `--cpu` in the linter and the counter. The counter's `68kcounter.defaultCpu` setting and `--cpu` now list `mc68000` and so on, as the other tools do; `68000` still works.
+
+### Patch Changes
+
+- Updated dependencies [990d1a3]
+- Updated dependencies [2b4a610]
+- Updated dependencies [a86c637]
+  - m68k-parser@2.5.0
+  - 68kcounter@5.2.0
+
 ## 2.5.3
 
 ### Patch Changes

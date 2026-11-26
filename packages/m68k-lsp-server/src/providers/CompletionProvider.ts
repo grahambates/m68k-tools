@@ -38,7 +38,15 @@ import { parseSignature } from "../signature";
 import { rankInstructionSignatures } from "../instructionForms";
 import { instructionAtCursor, operandsForSignatures } from "../operandHelp";
 import { undefinedLabelCompletions } from "../labelCompletion";
-import { createAliasResolver } from "../registerAnalysis";
+import {
+  canonicalGeneralPurposeRegister,
+  createAliasResolver,
+} from "../registerAnalysis";
+import {
+  formatRegisterDescription,
+  registerDescriber,
+  type RegisterDescriptionResult,
+} from "../registerDescriptions";
 import { formatMnemonicDoc } from "../formatting";
 import { isProcessed, type ProcessedDocument } from "../DocumentProcessor";
 
@@ -229,7 +237,68 @@ export default class CompletionProvider implements Provider {
         )
       );
     });
-    return [...aliases, ...registers];
+    return this.withRegisterDescriptions(
+      [...aliases, ...registers],
+      processed,
+      position,
+    );
+  }
+
+  /**
+   * Adds what comments and assignments say each general-purpose register,
+   * or alias of one, holds where the operand is being typed.
+   */
+  private withRegisterDescriptions(
+    items: lsp.CompletionItem[],
+    processed: ProcessedDocument,
+    position: lsp.Position,
+  ): lsp.CompletionItem[] {
+    const describe = registerDescriber(this.ctx, processed.uri, position);
+    if (!describe) {
+      return items;
+    }
+    const resolveAlias = createAliasResolver(this.ctx, processed.uri);
+    const results = new Map<string, RegisterDescriptionResult | undefined>();
+    return items.map((item) => {
+      const isRegister =
+        item.kind === lsp.CompletionItemKind.Keyword &&
+        item.detail === "(register)";
+      const aliased =
+        item.detail === "(register)" && !isRegister
+          ? resolveAlias(item.label)
+          : undefined;
+      const register = canonicalGeneralPurposeRegister(
+        isRegister
+          ? item.label.toLowerCase()
+          : aliased?.length === 1
+            ? aliased[0]
+            : undefined,
+      );
+      if (!register) {
+        return item;
+      }
+      if (!results.has(register)) {
+        results.set(register, describe(register, { beforeLine: true }));
+      }
+      const result = results.get(register);
+      if (!result?.current) {
+        return item;
+      }
+      const { text, code } = result.current;
+      const markdown = formatRegisterDescription(register, result);
+      return {
+        ...item,
+        labelDetails: {
+          description: [text, code].filter(Boolean).join(" "),
+        },
+        documentation: {
+          kind: lsp.MarkupKind.Markdown,
+          value: item.documentation
+            ? `${typeof item.documentation === "string" ? item.documentation : item.documentation.value}\n\n***\n\n${markdown}`
+            : markdown,
+        },
+      };
+    });
   }
 
   ucItems(items: lsp.CompletionItem[], uppercase: boolean) {
@@ -376,7 +445,11 @@ export default class CompletionProvider implements Provider {
     const symbols = await this.completeAllDefinitions(processed, position);
     const withoutMacros = symbols.filter((s) => !this.isMacro(s));
     const registers = this.completeRegisters(isUpperCase);
-    return [...withoutMacros, ...registers];
+    return this.withRegisterDescriptions(
+      [...withoutMacros, ...registers],
+      processed,
+      position,
+    );
   }
 
   completeRegisters(isUpperCase: boolean) {

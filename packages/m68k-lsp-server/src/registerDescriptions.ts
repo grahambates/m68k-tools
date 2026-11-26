@@ -17,6 +17,7 @@ import {
 } from "./registerAnalysis";
 import {
   callTargetSymbol,
+  escapeMarkdown,
   isCallInstruction,
   precedingCommentLines,
   resolveDefinitionByName,
@@ -231,9 +232,33 @@ export function describeRegister(
   position: lsp.Position,
   name: string,
 ): RegisterDescriptionResult | undefined {
+  return registerDescriber(ctx, uri, position)?.(name);
+}
+
+export interface DescribeRegisterOptions {
+  /**
+   * Describe the register as it is on entry to the position's line, before
+   * the line runs, rather than after it. For a line still being typed.
+   */
+  beforeLine?: boolean;
+}
+
+/**
+ * Describes registers at a position as `describeRegister` does, sharing the
+ * analysis of the block between them.
+ */
+export function registerDescriber(
+  ctx: Context,
+  uri: string,
+  position: lsp.Position,
+):
+  | ((
+      name: string,
+      options?: DescribeRegisterOptions,
+    ) => RegisterDescriptionResult | undefined)
+  | undefined {
   const document = ctx.store.get(uri);
-  const target = canonicalGeneralPurposeRegister(name);
-  if (!isProcessed(document) || !target) {
+  if (!isProcessed(document)) {
     return;
   }
   const block = findBlockRange(ctx, { textDocument: { uri }, position });
@@ -246,7 +271,6 @@ export function describeRegister(
   const startLine = block.range.start.line;
   const routineHeader = blockHeaderAt(ctx, uri, position);
   const routineName = routineHeader?.name;
-  const header = routineHeader?.registers.get(target);
 
   const accessesByLine = new Map<number, Map<string, Set<RegisterAccess>>>();
   const usage = analyzeRegisterUsage(ctx, {
@@ -265,76 +289,12 @@ export function describeRegister(
     }
   }
 
-  const entry: RegisterDescription | undefined = header?.input
-    ? {
-        text: header.input,
-        source: "header",
-        line: startLine,
-        routine: routineName,
-      }
-    : undefined;
-
   const saves = findStackSaves(
     document.parsed,
     document.blocks,
     createAliasResolver(ctx, uri),
   );
 
-  /** The description after a line, given the one before it. */
-  const transfer = (
-    index: number,
-    before: RegisterDescription | undefined,
-  ): RegisterDescription | undefined => {
-    const line = lines[index];
-    const comment = line.comment?.content.trim();
-    const documented = comment ? parseRegisterComment(comment) : undefined;
-    if (documented?.registers.includes(target)) {
-      return { text: documented.description, source: "comment", line: index };
-    }
-
-    // A restore from the stack brings back what the register held when it
-    // was saved.
-    const save = saves.saveOf(index, target);
-    if (save !== undefined && entering.has(save)) {
-      return entering.get(save);
-    }
-
-    const accesses = accessesByLine.get(index);
-    if (accesses?.get(target)?.has("write")) {
-      const written = [...accesses].filter(([, access]) => access.has("write"));
-      return comment && !documented && written.length === 1
-        ? { text: comment, source: "inferred-comment", line: index }
-        : operandDescription(line, lineTexts[index] ?? "", index, target);
-    }
-
-    if (isCallInstruction(line)) {
-      const callee = callTargetSymbol(line.operands as AstNode[] | undefined);
-      if (!callee || isLocalLabelName(callee.name)) {
-        return before;
-      }
-      const definition = resolveDefinitionByName(uri, callee.name, ctx);
-      const calleeEntry = definition?.header
-        ? parseRoutineHeader(definition.header).get(target)
-        : undefined;
-      if (calleeEntry?.output) {
-        return {
-          text: calleeEntry.output,
-          source: "call",
-          line: index,
-          routine: definition!.name,
-        };
-      }
-      if (calleeEntry?.trashed) {
-        return undefined;
-      }
-    }
-    return before;
-  };
-
-  // Forward over the block's flow: the description on entry to a line is
-  // the one every path reaching it agrees on, so one set in one branch does
-  // not carry past where the branches join. Code with no way in from the
-  // block's flow starts with no description.
   const nodeAt = createFlowGraph(
     document.parsed,
     document.blocks,
@@ -353,49 +313,129 @@ export function describeRegister(
       }
     }
   }
-  const after = new Map<number, RegisterDescription | undefined>();
-  const entering = new Map<number, RegisterDescription | undefined>();
-  for (let changed = true; changed;) {
-    changed = false;
-    for (let index = startLine; index <= endLine; index++) {
-      const incoming = predecessors.get(index) ?? [];
-      const reached = incoming.filter((line) => after.has(line));
-      const candidates =
-        index === startLine || !incoming.length
-          ? [index === startLine ? entry : undefined]
-          : [];
-      candidates.push(...reached.map((line) => after.get(line)));
-      if (!candidates.length) {
-        continue;
+
+  return (name, options = {}) => {
+    const target = canonicalGeneralPurposeRegister(name);
+    if (!target) {
+      return;
+    }
+    const header = routineHeader?.registers.get(target);
+    const entry: RegisterDescription | undefined = header?.input
+      ? {
+          text: header.input,
+          source: "header",
+          line: startLine,
+          routine: routineName,
+        }
+      : undefined;
+
+    /** The description after a line, given the one before it. */
+    const transfer = (
+      index: number,
+      before: RegisterDescription | undefined,
+    ): RegisterDescription | undefined => {
+      const line = lines[index];
+      const comment = line.comment?.content.trim();
+      const documented = comment ? parseRegisterComment(comment) : undefined;
+      if (documented?.registers.includes(target)) {
+        return {
+          text: documented.description,
+          source: "comment",
+          line: index,
+        };
       }
-      const before = candidates.every((candidate) =>
-        sameMeaning(candidate, candidates[0]),
-      )
-        ? candidates[0]
-        : undefined;
-      entering.set(index, before);
-      const description = transfer(index, before);
-      if (
-        !after.has(index) ||
-        !sameDescription(after.get(index), description)
-      ) {
-        after.set(index, description);
-        changed = true;
+
+      // A restore from the stack brings back what the register held when it
+      // was saved.
+      const save = saves.saveOf(index, target);
+      if (save !== undefined && entering.has(save)) {
+        return entering.get(save);
+      }
+
+      const accesses = accessesByLine.get(index);
+      if (accesses?.get(target)?.has("write")) {
+        const written = [...accesses].filter(([, access]) =>
+          access.has("write"),
+        );
+        return comment && !documented && written.length === 1
+          ? { text: comment, source: "inferred-comment", line: index }
+          : operandDescription(line, lineTexts[index] ?? "", index, target);
+      }
+
+      if (isCallInstruction(line)) {
+        const callee = callTargetSymbol(line.operands as AstNode[] | undefined);
+        if (!callee || isLocalLabelName(callee.name)) {
+          return before;
+        }
+        const definition = resolveDefinitionByName(uri, callee.name, ctx);
+        const calleeEntry = definition?.header
+          ? parseRoutineHeader(definition.header).get(target)
+          : undefined;
+        if (calleeEntry?.output) {
+          return {
+            text: calleeEntry.output,
+            source: "call",
+            line: index,
+            routine: definition!.name,
+          };
+        }
+        if (calleeEntry?.trashed) {
+          return undefined;
+        }
+      }
+      return before;
+    };
+
+    // Forward over the block's flow: the description on entry to a line is
+    // the one every path reaching it agrees on, so one set in one branch does
+    // not carry past where the branches join. Code with no way in from the
+    // block's flow starts with no description.
+    const after = new Map<number, RegisterDescription | undefined>();
+    const entering = new Map<number, RegisterDescription | undefined>();
+    for (let changed = true; changed;) {
+      changed = false;
+      for (let index = startLine; index <= endLine; index++) {
+        const incoming = predecessors.get(index) ?? [];
+        const reached = incoming.filter((line) => after.has(line));
+        const candidates =
+          index === startLine || !incoming.length
+            ? [index === startLine ? entry : undefined]
+            : [];
+        candidates.push(...reached.map((line) => after.get(line)));
+        if (!candidates.length) {
+          continue;
+        }
+        const before = candidates.every((candidate) =>
+          sameMeaning(candidate, candidates[0]),
+        )
+          ? candidates[0]
+          : undefined;
+        entering.set(index, before);
+        const description = transfer(index, before);
+        if (
+          !after.has(index) ||
+          !sameDescription(after.get(index), description)
+        ) {
+          after.set(index, description);
+          changed = true;
+        }
       }
     }
-  }
-  const current = after.has(position.line)
-    ? after.get(position.line)
-    : transfer(position.line, undefined);
+    const current = options.beforeLine
+      ? entering.get(position.line)
+      : after.has(position.line)
+        ? after.get(position.line)
+        : transfer(position.line, undefined);
 
-  const output = header?.output;
-  if (!current && !output) {
-    return;
-  }
-  return {
-    ...(current ? { current } : {}),
-    ...(output ? { output } : {}),
-    ...(routineName ? { routine: routineName } : {}),
+    const output = header?.output;
+    if (!current && !output) {
+      return;
+    }
+    return {
+      ...(current ? { current } : {}),
+      ...(output ? { output } : {}),
+      ...(routineName ? { routine: routineName } : {}),
+    };
   };
 }
 
@@ -484,4 +524,39 @@ export function routineContract(
       },
     ]),
   );
+}
+
+/** Markdown for a register description, as shown on hover. */
+export function formatRegisterDescription(
+  register: string,
+  { current, output, routine }: RegisterDescriptionResult,
+): string {
+  const name = `**${register.toUpperCase()}**`;
+  const sections: string[] = [];
+  if (current) {
+    const text = [
+      escapeMarkdown(current.text),
+      ...(current.code ? ["`" + current.code + "`"] : []),
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const line = current.line + 1;
+    const origin = {
+      header: `Input, header of ${escapeMarkdown(current.routine ?? "")}`,
+      comment: `Comment, line ${line}`,
+      "inferred-comment": `Inferred from comment, line ${line}`,
+      operand: `Assigned on line ${line}`,
+      call: `Output of ${escapeMarkdown(current.routine ?? "")}, line ${line}`,
+    }[current.source];
+    sections.push(`${name}: ${text}`, `*${origin}*`);
+  }
+  if (output) {
+    const target = routine ? ` of ${escapeMarkdown(routine)}` : "";
+    sections.push(
+      current
+        ? `Output${target}: ${escapeMarkdown(output)}`
+        : `${name}: output${target}, ${escapeMarkdown(output)}`,
+    );
+  }
+  return sections.join("\n\n");
 }

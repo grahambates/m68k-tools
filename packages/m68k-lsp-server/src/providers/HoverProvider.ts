@@ -24,7 +24,7 @@ import {
   parseLine,
 } from "m68k-parser";
 import { resolveInclude } from "../files";
-import { DefinitionType, escapeMarkdown, getDefinitions } from "../symbols";
+import { DefinitionType, getDefinitions } from "../symbols";
 import {
   type RoutineRegisters,
   canonicalGeneralPurposeRegister,
@@ -34,8 +34,8 @@ import {
 } from "../registerAnalysis";
 import {
   describeRegister,
+  formatRegisterDescription,
   routineContract,
-  type RegisterDescriptionResult,
 } from "../registerDescriptions";
 import {
   instructionFormDocs,
@@ -839,40 +839,6 @@ function formatRegisterList(registers: string[]): string {
     }
   }
   return groups.join("/");
-}
-
-function formatRegisterDescription(
-  register: string,
-  { current, output, routine }: RegisterDescriptionResult,
-): string {
-  const name = `**${register.toUpperCase()}**`;
-  const sections: string[] = [];
-  if (current) {
-    const text = [
-      escapeMarkdown(current.text),
-      ...(current.code ? ["`" + current.code + "`"] : []),
-    ]
-      .filter(Boolean)
-      .join(" ");
-    const line = current.line + 1;
-    const origin = {
-      header: `Input, header of ${escapeMarkdown(current.routine ?? "")}`,
-      comment: `Comment, line ${line}`,
-      "inferred-comment": `Inferred from comment, line ${line}`,
-      operand: `Assigned on line ${line}`,
-      call: `Output of ${escapeMarkdown(current.routine ?? "")}, line ${line}`,
-    }[current.source];
-    sections.push(`${name}: ${text}`, `*${origin}*`);
-  }
-  if (output) {
-    const target = routine ? ` of ${escapeMarkdown(routine)}` : "";
-    sections.push(
-      current
-        ? `Output${target}: ${escapeMarkdown(output)}`
-        : `${name}: output${target}, ${escapeMarkdown(output)}`,
-    );
-  }
-  return sections.join("\n\n");
 }
 
 /**

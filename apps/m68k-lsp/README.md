@@ -12,7 +12,7 @@ Adds language support for Motorola 68000 Assembly to Visual Studio Code.
 - Auto-completion:
   - Instruction mnemonics
   - Assembler directives
-  - Registers
+  - Registers, with what comments and assignments say they hold
   - Symbols
   - Label definitions: labels the code uses but does not define yet
 - Code Linting
@@ -122,6 +122,8 @@ Hovering a data or address register shows what it holds at that point in the blo
 - A `bsr`/`jsr` to a routine whose header lists the register as an output. A routine that lists it as trashed clears the description.
 
 Hovering an `equr` alias for a register shows the same description as the register, below the alias's definition. Hovering a register list, such as `d0-d2/a0` in `movem`, shows the description of each register in it that has one.
+
+Register completions in an operand show the same descriptions, beside the register and its `equr` aliases. They describe the register as it is before the line being typed.
 
 Hovering a non-local code label, where it's defined or in a `bsr`/`jsr`, summarises what the routine does with registers, as its callers see them, such as `Reads D0/A0 · Modifies D0–D1/A0`:
 

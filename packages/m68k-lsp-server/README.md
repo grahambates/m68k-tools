@@ -14,7 +14,7 @@ family assembly, using [m68k-parser](https://github.com/grahambates/m68k-tools/t
 - Auto-completion:
   - Instruction mnemonics
   - Assembler directives
-  - Registers
+  - Registers, with what comments and assignments say they hold
   - Symbols
   - Label definitions: labels the code uses but does not define yet
 - Code Linting

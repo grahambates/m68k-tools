@@ -58,6 +58,51 @@ describe("CompletionProvider", () => {
       expect(labels).not.toContain("Table");
     });
 
+    it("describes registers from comments and assignments", async () => {
+      const source = [
+        "Table equ 7",
+        "Count equr d3",
+        "Routine:",
+        "; d0 = frame count",
+        " lea Table,a0",
+        " moveq #4,d3 ; lines left",
+        " move.l ",
+      ].join("\n");
+      const textDocument = await createDoc("described-registers.s", source);
+      const items = await provider.onCompletion({
+        textDocument,
+        position: lsp.Position.create(6, 8),
+      });
+      const byLabel = new Map(items.map((item) => [item.label, item]));
+
+      expect(byLabel.get("d0")?.labelDetails?.description).toBe("frame count");
+      expect(byLabel.get("d0")?.documentation).toEqual({
+        kind: lsp.MarkupKind.Markdown,
+        value: "**D0**: frame count\n\n*Comment, line 4*",
+      });
+      expect(byLabel.get("a0")?.labelDetails?.description).toBe(
+        "address of Table",
+      );
+      expect(byLabel.get("Count")?.labelDetails?.description).toBe(
+        "lines left",
+      );
+      expect(byLabel.get("d1")?.labelDetails).toBeUndefined();
+    });
+
+    it("describes a register as it is before the line being typed", async () => {
+      const source = ["Routine:", "; d0 = frame count", " move.l d1,d0"].join(
+        "\n",
+      );
+      const textDocument = await createDoc("before-line.s", source);
+      const items = await provider.onCompletion({
+        textDocument,
+        position: lsp.Position.create(2, 8),
+      });
+      expect(
+        items.find(({ label }) => label === "d0")?.labelDetails?.description,
+      ).toBe("frame count");
+    });
+
     it("keeps alternatives open when the earlier operand is a macro parameter", async () => {
       const source = " move.l \\1,";
       const textDocument = await createDoc("unknown-operand.s", source);

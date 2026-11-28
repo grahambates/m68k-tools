@@ -88,7 +88,7 @@ export async function indexWorkspace(
         continue;
       }
       try {
-        if (await processor.index(uri)) {
+        if (await processor.ensureIndexed(uri)) {
           indexed++;
         }
       } catch (err) {

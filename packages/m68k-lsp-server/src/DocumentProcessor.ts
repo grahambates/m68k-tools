@@ -64,6 +64,24 @@ export function isProcessed(
 // Shared across processor instances, without retaining closed document objects.
 const referenceUpdates = new WeakMap<IndexedDocument, symbol>();
 
+interface PendingIndex {
+  update: symbol;
+  result: Promise<IndexedDocument | undefined>;
+}
+
+// Disk reads still in progress, shared across processor instances so the
+// workspace scan and an opened document's includes can wait on the same one.
+const pendingIndexes = new WeakMap<Context, Map<string, PendingIndex>>();
+
+function pendingIndexesFor(ctx: Context): Map<string, PendingIndex> {
+  let pending = pendingIndexes.get(ctx);
+  if (!pending) {
+    pending = new Map();
+    pendingIndexes.set(ctx, pending);
+  }
+  return pending;
+}
+
 export default class DocumentProcessor {
   constructor(protected readonly ctx: Context) {}
 
@@ -136,6 +154,48 @@ export default class DocumentProcessor {
 
     const update = Symbol();
     this.ctx.documentUpdates.set(uri, update);
+    const pending = pendingIndexesFor(this.ctx);
+    const result = this.readAndIndex(uri, update, existing);
+    pending.set(uri, { update, result });
+    try {
+      return await result;
+    } finally {
+      if (pending.get(uri)?.update === update) pending.delete(uri);
+    }
+  }
+
+  /**
+   * Index a file unless it is already known, waiting on a read already under
+   * way rather than starting another.
+   *
+   * A second read of the same file would supersede the first, which then
+   * gives up without storing anything. Something waiting on the first, such as
+   * an opened document resolving its includes, would go on without the file
+   * even though nothing about it had changed.
+   */
+  async ensureIndexed(uri: string): Promise<IndexedDocument | undefined> {
+    for (;;) {
+      if (this.ctx.store.has(uri)) {
+        return this.ctx.store.get(uri);
+      }
+      const pending = pendingIndexesFor(this.ctx).get(uri);
+      if (!pending || this.ctx.documentUpdates.get(uri) !== pending.update) {
+        return this.index(uri);
+      }
+      await pending.result;
+      // A newer read, from a change on disk, superseded that one.
+      const next = pendingIndexesFor(this.ctx).get(uri);
+      if (!next || next === pending) {
+        return this.ctx.store.get(uri);
+      }
+    }
+  }
+
+  private async readAndIndex(
+    uri: string,
+    update: symbol,
+    existing: IndexedDocument | undefined,
+  ): Promise<IndexedDocument | undefined> {
     const document = await readDocumentFromUri(uri);
     // A later open, close, disk change or deletion wins over this disk read.
     if (this.ctx.documentUpdates.get(uri) !== update) {
@@ -262,7 +322,7 @@ export default class DocumentProcessor {
     }
     document.referencedUris = resolved;
     document.resolvedIncludeLines = includeLines;
-    await Promise.all(resolved.map((uri) => this.indexIfAbsent(uri)));
+    await Promise.all(resolved.map((uri) => this.ensureIndexed(uri)));
     if (
       resolved.length !== previousReferences.length ||
       resolved.some((uri, index) => uri !== previousReferences[index])
@@ -289,14 +349,6 @@ export default class DocumentProcessor {
         return;
       }
     }
-  }
-
-  /** Index a file and everything it includes, skipping what is already known. */
-  private async indexIfAbsent(uri: string): Promise<void> {
-    if (this.ctx.store.has(uri)) {
-      return;
-    }
-    await this.index(uri);
   }
 }
 

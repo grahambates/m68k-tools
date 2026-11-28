@@ -213,6 +213,42 @@ describe("indexWorkspace", () => {
     ).toEqual(["d2", "d3"]);
   });
 
+  it("keeps an opened document's include when the scan reaches it too", async () => {
+    const main = await write(
+      "main.s",
+      ' include "values.i"\n ifne FEATURE\n endc\n',
+    );
+    const values = await write("values.i", "FEATURE = 1\n");
+    const ctx = await contextFor();
+
+    // Opening reads the include, and the workspace scan, finding it not yet
+    // stored, asks for it as well. The second request must not supersede the
+    // first and leave the opened document without it.
+    const opening = new DocumentProcessor(ctx).process(
+      TextDocument.create(main, "m68k", 1, ' include "values.i"\n'),
+    );
+    const scanning = indexWorkspace(ctx, new DocumentProcessor(ctx));
+    await opening;
+
+    expect(
+      ctx.store.get(values)?.assemblyConstants?.constants.get("FEATURE"),
+    ).toBe(1);
+    await scanning;
+  });
+
+  it("waits on a read already under way instead of superseding it", async () => {
+    const uri = await write("values.i", "FEATURE = 1\n");
+    const ctx = await contextFor();
+
+    const first = new DocumentProcessor(ctx).ensureIndexed(uri);
+    const second = new DocumentProcessor(ctx).ensureIndexed(uri);
+
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toBeDefined();
+    expect(a).toBe(b);
+    expect(ctx.store.get(uri)).toBe(a);
+  });
+
   describe("entry points", () => {
     it("finds files that are assembled rather than included", async () => {
       await write("progA.s", ' include "hw.i"\nStart:\n rts\n');

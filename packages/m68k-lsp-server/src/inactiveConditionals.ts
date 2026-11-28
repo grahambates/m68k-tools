@@ -2,6 +2,7 @@ import {
   conditionalComparison,
   isUnconditionalAlternative,
   evaluateConstant,
+  isLocalLabelName,
   parseExpression,
   symbolKey,
   type Block,
@@ -106,6 +107,7 @@ class Values extends Map<string, KnownValue> {
 const FINAL_PASS_DIRECTIVES = new Set([
   "equ",
   "=",
+  "cargs",
   "rs",
   "so",
   "fo",
@@ -116,7 +118,27 @@ const FINAL_PASS_DIRECTIVES = new Set([
 ]);
 
 /** Definitions a final-pass line can see from before they are made. */
-const FORWARD_DEFINITIONS = new Set(["equ", "=", "rs", "so", "fo"]);
+const FORWARD_DEFINITIONS = new Set(["equ", "=", "cargs", "rs", "so", "fo"]);
+
+/**
+ * Global names a line defines: its label, or each symbol of a `cargs`, which
+ * names its symbols in its operands instead.
+ */
+function definedNames(line: ParsedLine): string[] {
+  if (
+    line.mnemonic?.type === "directive" &&
+    line.mnemonic.directive.toLowerCase() === "cargs"
+  ) {
+    return (line.operands ?? []).flatMap((operand) =>
+      operand.type === "sized-symbol" &&
+      !operand.symbol.interpolated &&
+      !isLocalLabelName(operand.symbol.name)
+        ? [operand.symbol.name]
+        : [],
+    );
+  }
+  return line.label?.scope === "global" ? [line.label.label] : [];
+}
 
 /** The offset counters, and the directives that count with or set them. */
 const OFFSET_COUNTERS: Readonly<Record<string, string>> = {
@@ -413,6 +435,10 @@ export function analyzeConditionals(
       applyOffset(line, name, values, usable);
       return;
     }
+    if (name === "cargs") {
+      applyCargs(line, values, usable);
+      return;
+    }
 
     if (line.label?.scope !== "global") return;
     const symbol = key(line.label.label);
@@ -490,6 +516,50 @@ export function analyzeConditionals(
         values.set(symbol, { value: settle(label, values), immutable: true });
       } else {
         values.delete(symbol);
+      }
+    }
+  }
+
+  /**
+   * `cargs [#offset,]sym1[.size1][,sym2[.size2]]...`: each symbol takes the
+   * offset, 4 by default, which then moves on by 4 for `.l` and 2 otherwise.
+   * vasm rejects redefinitions, so the symbols are constants.
+   */
+  function applyCargs(line: ParsedLine, values: Values, usable: boolean) {
+    const [first] = line.operands ?? [];
+    const offsetExpr =
+      first?.type === "immediate" && first.value.type !== "string-literal"
+        ? first.value
+        : undefined;
+    let offset: Pending = offsetExpr
+      ? (current) => evaluate(offsetExpr, current)
+      : () => 4;
+    for (const operand of line.operands ?? []) {
+      if (operand.type !== "sized-symbol") continue;
+      const start = offset;
+      const bytes =
+        operand.size === undefined
+          ? 2
+          : operand.size.type === "size"
+            ? operand.size.size === "l"
+              ? 4
+              : 2
+            : undefined;
+      offset = (current) => {
+        const value = start(current);
+        return value === undefined || bytes === undefined
+          ? undefined
+          : value + bytes;
+      };
+      const { name, interpolated } = operand.symbol;
+      if (interpolated || isLocalLabelName(name)) continue;
+      if (usable) {
+        values.set(key(name), {
+          value: settle(start, values),
+          immutable: true,
+        });
+      } else {
+        values.delete(key(name));
       }
     }
   }
@@ -664,14 +734,12 @@ export function analyzeConditionals(
       const definitions = definitionCounts();
       const candidates = new Set<string>();
       for (const [index, source] of lines.entries()) {
-        if (source.label?.scope !== "global") continue;
-        const name = key(source.label.label);
         if (
           index >= line &&
           !source.inlineCondition &&
           FORWARD_DEFINITIONS.has(directive(source) ?? "")
         ) {
-          candidates.add(name);
+          for (const name of definedNames(source)) candidates.add(key(name));
         }
       }
       forwardValues = new Values(snapshot);
@@ -693,9 +761,10 @@ export function analyzeConditionals(
   function definitionCounts() {
     const counts = new Map<string, number>();
     for (const source of lines) {
-      if (source.label?.scope !== "global") continue;
-      const name = key(source.label.label);
-      counts.set(name, (counts.get(name) ?? 0) + 1);
+      for (const defined of definedNames(source)) {
+        const name = key(defined);
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
     }
     return counts;
   }

@@ -267,6 +267,7 @@ export type OperandNode =
   | StringLiteralNode
   | MacroParameterNode
   | ValueNode
+  | SizedSymbolNode
   | MacroArgumentNode
   | SectionTypeNode
   | MemoryTypeNode
@@ -425,6 +426,18 @@ export interface StringLiteralNode extends Node {
 export interface ValueNode extends Node {
   type: "value";
   value: ExpressionNode; // Parsed expression
+}
+
+/**
+ * A symbol named with an optional size, as defined by `cargs`:
+ * `cargs #0,arg1.w,arg2.l`. The size belongs to the definition rather than the
+ * name, so `arg1.w` defines `arg1`. An extension that is not a valid size is
+ * kept as an `UnknownNode`.
+ */
+export interface SizedSymbolNode extends Node {
+  type: "sized-symbol";
+  symbol: SymbolNode;
+  size?: SizeNode | UnknownNode;
 }
 
 /**

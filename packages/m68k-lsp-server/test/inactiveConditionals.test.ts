@@ -269,6 +269,24 @@ describe("inactive conditional assembly", async () => {
     ).toEqual([]);
   });
 
+  // Values measured against vasm 1.9: the offset defaults to 4, .l adds 4 and
+  // anything else 2, and the offset can refer to a later constant.
+  it("evaluates cargs symbols", async () => {
+    const source = [
+      " cargs a,b.l,c.b,d",
+      " cargs #base+2,e.w,f",
+      "base equ 8",
+      " ifeq (a-4)|(b-6)|(c-10)|(d-12)|(e-10)|(f-12)",
+      " nop",
+      " else",
+      " illegal",
+      " endc",
+    ].join("\n");
+    expect(
+      (await inactive(source)).map(({ range }) => range.start.line),
+    ).toEqual([6]);
+  });
+
   // Offsets measured against vasm 2.0f with -no-opt, with and without -devpac.
   it.each([
     [[], 1, 3],

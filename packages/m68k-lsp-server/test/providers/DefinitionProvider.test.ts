@@ -54,6 +54,22 @@ describe("DefinitionProvider", () => {
       expect(definitions[0].range).toEqual(range(0, 0, 0, 9));
     });
 
+    it("returns a definition from cargs", async () => {
+      const textDocument = await createDoc(
+        "cargs.s",
+        ` cargs #0,arg1.w,arg2.l
+ move.w arg2(sp),d0`,
+      );
+
+      const definitions = await provider.onDefinition({
+        position: lsp.Position.create(1, 9),
+        textDocument,
+      });
+
+      expect(definitions).toHaveLength(1);
+      expect(definitions[0].range).toEqual(range(0, 1, 0, 23));
+    });
+
     it("returns a definition for a local label", async () => {
       const textDocument = await createDoc(
         "example.s",

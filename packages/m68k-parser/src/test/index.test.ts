@@ -1518,3 +1518,69 @@ describe("forced displacement widths", () => {
     });
   });
 });
+
+// cargs [#<offset>,]<symbol1>[.<size1>][,<symbol2>[.<size2>]]...
+describe("cargs", () => {
+  test("parses an offset and sized symbols", () => {
+    const parsed = parseLine("    CARGS   #0,arg1.w,arg2.w");
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.value.operands).toMatchObject([
+      {
+        type: "immediate",
+        loc: { start: 12, end: 14 },
+        value: { type: "numeric-literal", value: 0 },
+      },
+      {
+        type: "sized-symbol",
+        loc: { start: 15, end: 21 },
+        symbol: { name: "arg1", loc: { start: 15, end: 19 } },
+        size: { type: "size", size: "w", loc: { start: 20, end: 21 } },
+      },
+      {
+        type: "sized-symbol",
+        symbol: { name: "arg2" },
+        size: { size: "w" },
+      },
+    ]);
+  });
+
+  test("parses symbols without an offset or size", () => {
+    const parsed = parseLine(" cargs a,b.L,.loc.b,c");
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.value.operands).toMatchObject([
+      { type: "sized-symbol", symbol: { name: "a" } },
+      { type: "sized-symbol", symbol: { name: "b" }, size: { size: "l" } },
+      { type: "sized-symbol", symbol: { name: ".loc" }, size: { size: "b" } },
+      { type: "sized-symbol", symbol: { name: "c" } },
+    ]);
+    expect(parsed.value.operands?.[0]).not.toHaveProperty("size");
+  });
+
+  test("parses an offset expression", () => {
+    const parsed = parseLine(" cargs #base+2,a");
+    expect(parsed.errors).toEqual([]);
+    expect(parsed.value.operands?.[0]).toMatchObject({
+      type: "immediate",
+      value: { type: "binary-op", operator: "+" },
+    });
+  });
+
+  // vasm: "invalid extension"
+  test("reports an invalid size", () => {
+    const parsed = parseLine(" cargs #4,e1.x");
+    expect(parsed.errors).toMatchObject([
+      { code: "UNEXPECTED_TOKEN", loc: { start: 13, end: 14 } },
+    ]);
+    expect(parsed.value.operands?.[1]).toMatchObject({
+      type: "sized-symbol",
+      symbol: { name: "e1" },
+      size: { type: "unknown" },
+    });
+  });
+
+  // vasm: "identifier expected"
+  test("reports an offset after the first operand", () => {
+    const parsed = parseLine(" cargs a,#4");
+    expect(parsed.errors).toMatchObject([{ code: "INVALID_IDENTIFIER" }]);
+  });
+});

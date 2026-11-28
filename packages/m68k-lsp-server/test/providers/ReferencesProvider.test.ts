@@ -70,6 +70,25 @@ describe("ReferencesProvider", () => {
       });
     });
 
+    it("returns references to a cargs symbol, not to its size", async () => {
+      const textDocument = await createDoc(
+        "cargs.s",
+        ` cargs #arg1,arg1.w,arg2.l
+ move.w arg1(sp),d0`,
+      );
+
+      const references = await provider.onReferences({
+        position: lsp.Position.create(0, 14),
+        textDocument,
+        context: { includeDeclaration: false },
+      });
+
+      expect(references).toEqual([
+        { uri: textDocument.uri, range: range(0, 8, 0, 12) },
+        { uri: textDocument.uri, range: range(1, 8, 1, 12) },
+      ]);
+    });
+
     it("returns the calls of a macro", async () => {
       const textDocument = await createDoc(
         "macro-calls.s",

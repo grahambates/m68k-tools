@@ -17,6 +17,7 @@ import {
   type Location,
   type UnknownNode,
   type StringLiteralNode,
+  type SizedSymbolNode,
 } from "./types.js";
 import { parseExpression } from "./expression-parser.js";
 import {
@@ -49,6 +50,7 @@ import {
   invalidIdentifier,
   type ParseError,
   invalidIndexSize,
+  createError,
 } from "./parse-error.js";
 import { parseMacroParameter } from "./macro-utils.js";
 import { isInterpolated, isValidIdentifier } from "./tokenizer-utils.js";
@@ -1415,6 +1417,16 @@ export function parseOperand(
     };
   }
 
+  // cargs [#<offset>,]<symbol1>[.<size1>][,<symbol2>[.<size2>]]...
+  if (context.mnemonic === "cargs") {
+    if (context.operandIndex === 0 && text.startsWith("#")) {
+      const exprLoc = { start: loc.start + 1, end: loc.end, line: loc.line };
+      const { value, errors } = parseExpression(text.slice(1), exprLoc);
+      return { value: { type: "immediate", loc, value }, errors };
+    }
+    return parseSizedSymbol(text, loc);
+  }
+
   // For directives use value type
   // Don't check any more addressing modes
   if (context.mnemonicType === "directive") {
@@ -1934,5 +1946,55 @@ export function parseOperand(
       address: expr,
     },
     errors: exprErrors,
+  };
+}
+
+/**
+ * A symbol with an optional size extension, as in the operands of `cargs`.
+ * As in vasm, the name ends at the first dot after its first character, so
+ * that `.loc.l` names the local `.loc`, and the extension must be one of
+ * `.b`, `.w` or `.l`.
+ */
+function parseSizedSymbol(
+  text: string,
+  loc: Location,
+): ParserResult<SizedSymbolNode | UnknownNode> {
+  const dot = text.indexOf(".", 1);
+  const name = dot < 0 ? text : text.slice(0, dot);
+  const nameLoc = {
+    start: loc.start,
+    end: loc.start + name.length,
+    line: loc.line,
+  };
+
+  if (!isValidIdentifier(name)) {
+    return {
+      value: { type: "unknown", loc },
+      errors: [invalidIdentifier(name, nameLoc, "cargs")],
+    };
+  }
+
+  const symbol: SymbolNode = { type: "symbol", loc: nameLoc, name };
+  if (isInterpolated(name)) symbol.interpolated = true;
+  const node: SizedSymbolNode = { type: "sized-symbol", loc, symbol };
+  if (dot < 0) return { value: node, errors: [] };
+
+  const sizeText = text.slice(dot + 1);
+  const sizeLoc = { start: loc.start + dot + 1, end: loc.end, line: loc.line };
+  const size = sizeText.toLowerCase();
+  if (size === "b" || size === "w" || size === "l") {
+    node.size = { type: "size", loc: sizeLoc, size };
+    return { value: node, errors: [] };
+  }
+  node.size = { type: "unknown", loc: sizeLoc };
+  return {
+    value: node,
+    errors: [
+      createError("UNEXPECTED_TOKEN", `Invalid size '.${sizeText}'`, sizeLoc, {
+        expected: ["b", "w", "l"],
+        got: sizeText,
+        hint: "cargs sizes are .b, .w (2 bytes) or .l (4 bytes)",
+      }),
+    ],
   };
 }

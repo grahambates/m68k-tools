@@ -497,6 +497,20 @@ export function processSymbols(
     }
 
     for (const operand of line.operands ?? []) {
+      // `cargs #offset,arg1.w,arg2.l` defines each sized symbol.
+      if (operand.type === "sized-symbol") {
+        if (directive === "cargs") {
+          addDefinition(
+            operand.symbol.name,
+            operand.symbol.interpolated === true,
+            DefinitionType.Offset,
+            locationAsRange(operand.symbol.loc, index),
+            range,
+            index,
+          );
+        }
+        continue;
+      }
       for (const node of [operand, ...descendants(operand)]) {
         if (node.type === "symbol") {
           const { name, interpolated } = node as unknown as SymbolNode;
